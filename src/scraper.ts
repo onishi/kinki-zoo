@@ -186,6 +186,15 @@ function hasJapanese(text: string): boolean {
   return /[\u3040-\u30ff\u3400-\u9fff]/.test(text);
 }
 
+/** 取得元サーバー側の 5xx で失敗したか（エラー文中の「HTTP 503」などで判定）。 */
+export function isServerErrorMessage(error: string | null | undefined): boolean {
+  if (!error) return false;
+  const match = error.match(/\bHTTP\s+(\d{3})\b/i);
+  if (!match) return false;
+  const status = Number(match[1]);
+  return status >= 500 && status < 600;
+}
+
 export async function scrapeAnimals(zooId: string): Promise<ScrapeResult> {
   const config = SCRAPER_CONFIGS[zooId];
   const scrapedAt = new Date().toISOString();

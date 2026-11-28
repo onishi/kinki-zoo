@@ -2,7 +2,7 @@ import type { PrefectureCode, Zoo } from "./types";
 import { zoos } from "./data";
 import { findAnimalTaxonomy, type AnimalTaxonomy } from "./animal-taxonomy";
 import type { ScrapeResult, NewsItem } from "./scraper";
-import { scrapeAnimals, scrapeZooNews } from "./scraper";
+import { isServerErrorMessage, scrapeAnimals, scrapeZooNews } from "./scraper";
 import { checkHealth } from "./monitor-health";
 import { handleMcpRequest, type McpDeps } from "./mcp";
 import {
@@ -748,11 +748,7 @@ function buildScrapeWarnings(
 }
 
 function isServerError(result: ScrapeResult): boolean {
-  if (!result.error) return false;
-  const match = result.error.match(/\bHTTP\s+(\d{3})\b/i);
-  if (!match) return false;
-  const status = Number(match[1]);
-  return status >= 500 && status < 600;
+  return isServerErrorMessage(result.error);
 }
 
 /**

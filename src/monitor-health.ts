@@ -8,6 +8,8 @@
  *   Monitor 側が expected_interval_sec と比べて検知する。
  */
 
+import { isServerErrorMessage } from "./scraper";
+
 interface ZooScrapeRow {
   zoo_id: string;
   scraped_at: string;
@@ -47,15 +49,18 @@ export async function checkHealth(db: D1Database): Promise<Response> {
       const nowMs = Date.parse(now);
       const total = rows.length;
       const errored = rows.filter((row) => row.error !== null).map((row) => row.zoo_id);
-      const stale = rows
-        .filter((row) => !row.last_success_at || nowMs - Date.parse(row.last_success_at) > STALE_AFTER_MS)
-        .map((row) => row.zoo_id);
+      const staleRows = rows.filter(
+        (row) => !row.last_success_at || nowMs - Date.parse(row.last_success_at) > STALE_AFTER_MS
+      );
+      const stale = staleRows.map((row) => row.zoo_id);
       const successTimes = rows.flatMap((row) => (row.last_success_at ? [Date.parse(row.last_success_at)] : []));
       if (successTimes.length > 0) {
         lastSuccessAt = new Date(Math.max(...successTimes)).toISOString();
       }
 
-      if (stale.length === total) {
+      // 取得元サーバーの 5xx はこちらでは直せないので critical にしない。
+      // 全園が止まっていても、すべて 5xx なら warning に留める。
+      if (stale.length === total && staleRows.some((row) => !isServerErrorMessage(row.error))) {
         batchStatus = "critical";
         batchMessage = `${total}件すべてで48時間以上成功していません`;
       } else if (stale.length > 0 || errored.length > 0) {

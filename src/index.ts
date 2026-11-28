@@ -2986,9 +2986,14 @@ async function applyTaxonomyCandidate(
   return { status: "applied", candidate: normalized };
 }
 
-async function upsertAnimalMasters(db: D1Database, taxonomies: AnimalTaxonomy[]): Promise<void> {
+/**
+ * 動物マスタを登録・更新し、ルールの id → 実際に animals に入っている id の対応を返す。
+ * 既存行にマージされた種はルールの id では animals に存在しないため、zoo_animals.animal_id
+ * には必ずこの対応で引いた id を入れること（ルールの id のままだと外部キー違反になる）。
+ */
+async function upsertAnimalMasters(db: D1Database, taxonomies: AnimalTaxonomy[]): Promise<Map<string, string>> {
   const unique = uniqueTaxonomies(taxonomies);
-  if (unique.length === 0) return;
+  if (unique.length === 0) return new Map();
 
   // ルールベースの id と Gemini 分類の id (`gemini:...`) が同じ canonical_name /
   // genus_name+species_name を指すことがある。animals.canonical_name には UNIQUE
@@ -3010,6 +3015,7 @@ async function upsertAnimalMasters(db: D1Database, taxonomies: AnimalTaxonomy[])
       existingIdByGenusSpecies.get(`${taxonomy.genusName} ${taxonomy.speciesName}`) ??
       taxonomy.id,
   }));
+  const resolvedIds = new Map(unique.map((taxonomy, index) => [taxonomy.id, resolved[index].id]));
 
   const updatedAt = new Date().toISOString();
   await db.batch(
@@ -3057,6 +3063,7 @@ async function upsertAnimalMasters(db: D1Database, taxonomies: AnimalTaxonomy[])
         );
     })
   );
+  return resolvedIds;
 }
 
 async function saveScrapeResult(db: D1Database, result: ScrapeResult): Promise<void> {
@@ -3091,24 +3098,26 @@ async function saveScrapeResult(db: D1Database, result: ScrapeResult): Promise<v
     });
   }
 
+  let animalIds = new Map<string, string>();
   if (!halted) {
     const taxonomies = result.animals.flatMap((animal) => {
       const taxonomy = findAnimalTaxonomy(animal);
       return taxonomy ? [taxonomy] : [];
     });
-    await upsertAnimalMasters(db, taxonomies);
+    animalIds = await upsertAnimalMasters(db, taxonomies);
   }
 
   const statements = [
     db
       .prepare(
-        `INSERT INTO animal_scrape_results (zoo_id, scraped_at, error)
-         VALUES (?, ?, ?)
+        `INSERT INTO animal_scrape_results (zoo_id, scraped_at, error, last_success_at)
+         VALUES (?, ?, ?, ?)
          ON CONFLICT(zoo_id) DO UPDATE SET
            scraped_at = excluded.scraped_at,
-           error = excluded.error`
+           error = excluded.error,
+           last_success_at = COALESCE(excluded.last_success_at, animal_scrape_results.last_success_at)`
       )
-      .bind(result.zooId, result.scrapedAt, result.error ?? null),
+      .bind(result.zooId, result.scrapedAt, result.error ?? null, result.error ? null : result.scrapedAt),
     ...(halted
       ? []
       : [
@@ -3125,7 +3134,7 @@ async function saveScrapeResult(db: D1Database, result: ScrapeResult): Promise<v
                 result.zooId,
                 animal,
                 normalizeAnimalNameForSearch(animal),
-                taxonomy?.id ?? null,
+                taxonomy ? (animalIds.get(taxonomy.id) ?? taxonomy.id) : null,
                 sortKey
               );
           }),
@@ -3228,7 +3237,7 @@ async function classifyCachedZooAnimals(db: D1Database): Promise<ClassifyResult>
   await db.prepare("UPDATE zoo_animals SET animal_id = NULL").run();
   await db.prepare("DELETE FROM animals").run();
 
-  await upsertAnimalMasters(
+  const animalIds = await upsertAnimalMasters(
     db,
     classified.map((item) => item.taxonomy)
   );
@@ -3242,7 +3251,7 @@ async function classifyCachedZooAnimals(db: D1Database): Promise<ClassifyResult>
              SET animal_id = ?
              WHERE display_name = ?`
           )
-          .bind(item.taxonomy.id, item.displayName)
+          .bind(animalIds.get(item.taxonomy.id) ?? item.taxonomy.id, item.displayName)
       )
     );
   }
@@ -3284,7 +3293,12 @@ async function getAnimalResult(
 async function refreshAllAnimalCache(db: D1Database): Promise<ScrapeResult[]> {
   const results: ScrapeResult[] = [];
   for (const zoo of zoos) {
-    results.push(await scrapeAndSaveAnimals(db, zoo.id));
+    // 1 園の保存失敗で残りの園まで止めない。
+    try {
+      results.push(await scrapeAndSaveAnimals(db, zoo.id));
+    } catch (error) {
+      console.error(`[animals] refresh failed for ${zoo.id}:`, error);
+    }
   }
   return results;
 }

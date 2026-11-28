@@ -3,14 +3,20 @@
  * 沿ったレスポンスを返す。仕様: https://github.com/onishi/monitor/blob/main/SPEC.md#22
  *
  * - web: D1への疎通確認（動物園マスタが1件以上読めるか）
- * - batch: 毎日18:00 UTCのスクレイピングCronの直近実行結果（animal_scrape_results）
+ * - batch: 毎日18:00 UTCのスクレイピングCronの園ごとの最新結果（animal_scrape_results）。
+ *   last_success_at はいずれかの園で最後に成功した時刻で、Cron が止まったことは
+ *   Monitor 側が expected_interval_sec と比べて検知する。
  */
 
-interface LatestScrapeRow {
-  last_scraped_at: string | null;
-  total: number;
-  error_count: number;
+interface ZooScrapeRow {
+  zoo_id: string;
+  scraped_at: string;
+  error: string | null;
+  last_success_at: string | null;
 }
+
+/** 毎日の Cron 1 回分の取りこぼしは許し、2 回続けて成功していない園を問題とみなす。 */
+const STALE_AFTER_MS = 48 * 60 * 60 * 1000;
 
 export async function checkHealth(db: D1Database): Promise<Response> {
   const now = new Date().toISOString();
@@ -29,30 +35,38 @@ export async function checkHealth(db: D1Database): Promise<Response> {
   let batchMessage = "スクレイピング結果が見つかりません";
   let lastSuccessAt: string | undefined;
   try {
-    const row = await db
-      .prepare(
-        `WITH latest AS (SELECT MAX(scraped_at) AS ts FROM animal_scrape_results)
-         SELECT
-           latest.ts AS last_scraped_at,
-           COUNT(r.zoo_id) AS total,
-           SUM(CASE WHEN r.error IS NOT NULL THEN 1 ELSE 0 END) AS error_count
-         FROM latest
-         LEFT JOIN animal_scrape_results r ON r.scraped_at = latest.ts`,
-      )
-      .first<LatestScrapeRow>();
+    // 結果は園ごとに 1 行（最新の回で上書き）。全園を見て判定する。
+    const rows =
+      (
+        await db
+          .prepare("SELECT zoo_id, scraped_at, error, last_success_at FROM animal_scrape_results")
+          .all<ZooScrapeRow>()
+      ).results ?? [];
 
-    if (row?.last_scraped_at) {
-      lastSuccessAt = new Date(row.last_scraped_at).toISOString();
-      const { total, error_count: errorCount } = row;
-      if (errorCount === 0) {
+    if (rows.length > 0) {
+      const nowMs = Date.parse(now);
+      const total = rows.length;
+      const errored = rows.filter((row) => row.error !== null).map((row) => row.zoo_id);
+      const stale = rows
+        .filter((row) => !row.last_success_at || nowMs - Date.parse(row.last_success_at) > STALE_AFTER_MS)
+        .map((row) => row.zoo_id);
+      const successTimes = rows.flatMap((row) => (row.last_success_at ? [Date.parse(row.last_success_at)] : []));
+      if (successTimes.length > 0) {
+        lastSuccessAt = new Date(Math.max(...successTimes)).toISOString();
+      }
+
+      if (stale.length === total) {
+        batchStatus = "critical";
+        batchMessage = `${total}件すべてで48時間以上成功していません`;
+      } else if (stale.length > 0 || errored.length > 0) {
+        batchStatus = "warning";
+        const parts = [];
+        if (errored.length > 0) parts.push(`直近エラー: ${errored.join(", ")}`);
+        if (stale.length > 0) parts.push(`48時間以上成功なし: ${stale.join(", ")}`);
+        batchMessage = `${total}件中 ${parts.join(" / ")}`;
+      } else {
         batchStatus = "ok";
         batchMessage = `${total}件の動物園で成功`;
-      } else if (errorCount < total) {
-        batchStatus = "warning";
-        batchMessage = `${total}件中${errorCount}件でエラー`;
-      } else {
-        batchStatus = "critical";
-        batchMessage = `${total}件すべてでエラー`;
       }
     }
   } catch (err) {

@@ -117,6 +117,7 @@ export async function checkHealth(db: D1Database): Promise<Response> {
         url: "https://dash.cloudflare.com/?to=/:account/workers/services/view/kinki-zoo",
       },
       { label: "GitHub リポジトリ", url: "https://github.com/onishi/kinki-zoo" },
+      { label: "Claude Code で直す", url: "https://claude.ai/code?prompt=%E7%9B%A3%E8%A6%96%E3%81%A7%E7%95%B0%E5%B8%B8%E3%81%8C%E5%87%BA%E3%81%A6%E3%81%84%E3%81%BE%E3%81%99%E3%80%82%E5%8E%9F%E5%9B%A0%E3%82%92%E8%AA%BF%E3%81%B9%E3%81%A6%E7%9B%B4%E3%81%97%E3%81%A6&repositories=onishi/kinki-zoo&environment=dev" },
     ],
   };
 

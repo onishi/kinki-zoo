@@ -1350,6 +1350,9 @@ export const ANIMAL_PROFILE_CSS = `
     .profile-badge { border: 1px solid #d7e4dd; background: #f7fbf8; color: #244d37; font-size: 0.75rem; padding: 0.15rem 0.5rem; }
     .profile-badge--iucn-CR, .profile-badge--iucn-EN, .profile-badge--iucn-EW, .profile-badge--iucn-EX { border-color: #e2b4b4; background: #fdf3f3; color: #8a2525; }
     .profile-badge--iucn-VU, .profile-badge--iucn-NT { border-color: #ead7a8; background: #fdf9ee; color: #7a5a12; }
+    .animal-profile > details > summary { cursor: pointer; }
+    .animal-profile > details > summary h2 { display: inline; }
+    .animal-profile > details[open] > .profile-body { margin-top: 0.75rem; }
     .profile-body { display: grid; gap: 1rem; }
     .profile-text { display: grid; gap: 0.5rem; font-size: 0.92rem; line-height: 1.8; }
     .profile-measurements { display: grid; grid-template-columns: max-content 1fr; border: 1px solid #e1e1e1; font-size: 0.88rem; }
@@ -1419,13 +1422,15 @@ export function renderAnimalProfileSection(profile: AnimalProfile): string {
     : "";
   return `
     <section class="animal-profile">
-      <h2>特徴</h2>
-      <div class="profile-body">
-        ${profile.description ? `<div class="profile-text">${paragraphs(profile.description)}</div>` : ""}
-        ${measurementsHtml}
-        ${factsHtml ? `<div class="profile-facts">${factsHtml}</div>` : ""}
-        ${sourcesHtml}
-      </div>
+      <details>
+        <summary><h2>特徴</h2></summary>
+        <div class="profile-body">
+          ${profile.description ? `<div class="profile-text">${paragraphs(profile.description)}</div>` : ""}
+          ${measurementsHtml}
+          ${factsHtml ? `<div class="profile-facts">${factsHtml}</div>` : ""}
+          ${sourcesHtml}
+        </div>
+      </details>
     </section>`;
 }
 

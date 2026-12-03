@@ -6748,9 +6748,9 @@ ${renderGlobalNav("/animals")}
     ${favoriteButtonHtml}
   </div>
   <p class="summary">${escapeHtml(rank.label)}: ${escapedValue} / 動物: ${animals.length} 件 / 施設: ${zooAnimalCounts.size} 施設</p>
+  ${childSectionHtml}
   ${representativeHtml}
   ${topZoosHtml}
-  ${childSectionHtml}
   ${
     animals.length > 0
       ? `<div class="animal-list"><table class="animal-table">
